@@ -111,7 +111,7 @@ async function reconcileOne(repo: {
       lookup,
     });
 
-    await prisma.repository.update({ where: { id: repo.id }, data: result.update });
+    await prisma.repository.update({ where: { id: repo.id }, data: result.update, select: { id: true } });
 
     if (result.notable) {
       console.log(`[reconcile] ${repo.fullName}: ${result.reason}`);

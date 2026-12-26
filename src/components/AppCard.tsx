@@ -2,16 +2,17 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { Badge } from './Badge';
 import { CategoryIcon } from './CategoryIcon';
-import type { AppWithRepo } from '@/lib/types';
+import type { CardApp } from '@/lib/types';
 import { timeAgo } from '@/lib/types';
 
-export function AppCard({ app }: { app: AppWithRepo }) {
+export function AppCard({ app }: { app: CardApp }) {
   const logo = app.logoUrl ?? app.screenshotUrls[0] ?? null;
 
   return (
     <article>
     <Link
       href={`/apps/${app.slug}`}
+      prefetch={false}
       className="block rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 hover:border-brand-500 transition-colors"
     >
       <div className="flex items-start gap-3">
@@ -61,7 +62,7 @@ export function AppCard({ app }: { app: AppWithRepo }) {
         <span>Health {Math.round(app.healthScore)}</span>
       </div>
     </Link>
-    <Link href={{ pathname: '/compare', query: { app: app.slug } }} aria-label={`Compare ${app.name}`} className="inline-block text-sm underline mt-2 text-brand-600 dark:text-brand-500">Compare</Link>
+    <Link href={{ pathname: '/compare', query: { app: app.slug } }} prefetch={false} aria-label={`Compare ${app.name}`} className="inline-block text-sm underline mt-2 text-brand-600 dark:text-brand-500">Compare</Link>
     </article>
   );
 }

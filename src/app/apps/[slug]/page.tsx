@@ -1,4 +1,5 @@
 import { composeUrl, evidenceLabel } from '@/lib/evidence';
+import { cache } from 'react';
 import { notFound } from 'next/navigation';
 import Image from 'next/image';
 import Link from 'next/link';
@@ -8,16 +9,20 @@ import { AppCard } from '@/components/AppCard';
 import { AppStructuredData } from '@/components/StructuredData';
 import { ReportErrorLink } from '@/components/ReportLinks';
 import { HealthBreakdown } from '@/components/HealthBreakdown';
-import { timeAgo } from '@/lib/types';
+import { CARD_SELECT, timeAgo } from '@/lib/types';
 
-export const revalidate = 300;
+// Rendered on first visit, then served from the cache for a week. The empty
+// generateStaticParams is what enables this: without it Next ignores `revalidate` and queries
+// the database on every request. If the database is down, cached pages keep being served.
+export const revalidate = 604800;
+export function generateStaticParams() { return []; }
+
+// Shared by generateMetadata and the page: one query per render.
+const getApp = cache((slug: string) => prisma.application.findUnique({ where: { slug }, include: { repository: true } }));
 
 export default async function AppDetailPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
-  const app = await prisma.application.findUnique({
-    where: { slug },
-    include: { repository: true },
-  });
+  const app = await getApp(slug);
 
   if (!app || app.hidden) notFound();
 
@@ -30,7 +35,7 @@ export default async function AppDetailPage({ params }: { params: Promise<{ slug
             slug: { not: app.slug },
             OR: [{ category: app.category }, { alternativesTo: { hasSome: app.alternativesTo } }],
           },
-          include: { repository: { omit: { readmeExcerpt: true } } },
+          select: CARD_SELECT,
           orderBy: { healthScore: 'desc' },
           take: 4,
         })
@@ -225,10 +230,7 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
-  const app = await prisma.application.findUnique({
-    where: { slug },
-    include: { repository: { omit: { readmeExcerpt: true } } },
-  });
+  const app = await getApp(slug);
   if (!app) return {};
   const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://selfhostfind.vercel.app';
   const description = app.shortDescription

@@ -1,11 +1,25 @@
-import type { Application, Repository } from '@prisma/client';
+import type { Application, Prisma, Repository } from '@prisma/client';
 
-// readmeExcerpt is 4 KB a row and only /apps/[slug] and /llms-full.txt render it — both
-// truncated, to 1200 and 400 chars. Every other query omits it, so the shared shape leaves it
+// readmeExcerpt is 4 KB a row and only /apps/[slug] and /llms-full.txt render it, truncated. Every other query omits it, so the shared shape leaves it
 // out and the compiler stops anyone from rendering what the listing queries no longer fetch.
 // Use AppWithFullRepo (assignable to this) where the excerpt really is needed.
 export type AppWithRepo = Application & { repository: Omit<Repository, 'readmeExcerpt'> };
 export type AppWithFullRepo = Application & { repository: Repository };
+
+// The only columns a listing card renders. A full row is several times larger, and listings
+// are the most requested pages.
+export const CARD_SELECT = {
+  id: true, slug: true, name: true, shortDescription: true, category: true, alternativesTo: true,
+  logoUrl: true, screenshotUrls: true, dockerSupported: true, composeSupported: true,
+  arm64Supported: true, verificationStatus: true, healthScore: true,
+  repository: { select: { license: true, archived: true, stars: true, pushedAt: true } },
+} satisfies Prisma.ApplicationSelect;
+export type CardApp = Prisma.ApplicationGetPayload<{ select: typeof CARD_SELECT }>;
+
+// Cached rows went through JSON, which turns pushedAt into a string.
+export function reviveCard(app: CardApp): CardApp {
+  return { ...app, repository: { ...app.repository, pushedAt: new Date(app.repository.pushedAt) } };
+}
 
 export function timeAgo(date: Date): string {
   const seconds = Math.floor((Date.now() - date.getTime()) / 1000);

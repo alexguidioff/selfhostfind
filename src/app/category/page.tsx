@@ -2,6 +2,7 @@ import { slugify } from '@/lib/slug';
 import { buildApplicationWhere } from '@/lib/query';
 import Link from 'next/link';
 import { prisma } from '@/lib/db';
+import { cached } from '@/lib/cached';
 import { CATEGORIES } from '@/lib/constants';
 import { CategoryIcon } from '@/components/CategoryIcon';
 
@@ -15,9 +16,8 @@ export const metadata = {
 };
 
 
-export default async function CategoryIndex() {
-  // One count query per category, in parallel. With 22 categories this is well within budget.
-  const counts = await Promise.all(
+const getCounts = cached('category-counts', 1, async () => {
+  return Promise.all(
     CATEGORIES.map(async (c) => ({
       name: c,
       slug: slugify(c),
@@ -30,6 +30,11 @@ export default async function CategoryIndex() {
       }),
     })),
   );
+});
+
+export default async function CategoryIndex() {
+  // One count query per category, in parallel. With 22 categories this is well within budget.
+  const counts = await getCounts();
   const visible = counts;
   const total = visible.reduce((acc, c) => acc + c.count, 0);
 

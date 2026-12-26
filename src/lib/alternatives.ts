@@ -1,6 +1,6 @@
-import { cache } from 'react';
 import { createHash } from 'node:crypto';
 import { prisma } from './db';
+import { cached } from './cached';
 import { buildApplicationWhere } from './query';
 import { slugify } from './slug';
 
@@ -25,9 +25,8 @@ export function groupAlternatives(apps: { id: string; alternativesTo: string[] }
   }).sort((a, b) => a.name.localeCompare(b.name));
 }
 
-// Scans the whole catalog, and /alternatives/[slug] calls it twice per request — once in
-// generateMetadata, once in the page. cache() collapses those into one query per request.
-export const getAlternativeProducts = cache(async () => {
+// Scans the whole catalog, and every /alternatives page needs it: one read per day for all.
+export const getAlternativeProducts = cached('alternative-products', 1, async () => {
   return groupAlternatives(await prisma.application.findMany({
     where: buildApplicationWhere({}), select: { id: true, alternativesTo: true },
   }));

@@ -1,5 +1,6 @@
 import type { MetadataRoute } from 'next';
 import { prisma } from '@/lib/db';
+import { cached } from '@/lib/cached';
 import { slugify } from '@/lib/slug';
 import { getAlternativeProducts } from '@/lib/alternatives';
 import { CATEGORIES } from '@/lib/constants';
@@ -9,24 +10,20 @@ export const dynamic = 'force-dynamic';
 
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://selfhostfind.vercel.app';
 
-export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  // One row per app detail page. We use the latest pushedAt as lastModified so search engines
-  // know when to come back; pages for archived/unreachable repos are excluded so Google doesn't
-  // index dead content.
-  const apps = await prisma.application.findMany({
-    where: { hidden: false },
-    select: {
-      slug: true,
-      updatedAt: true,
-      repository: { select: { pushedAt: true, unreachable: true } },
-    },
-  });
+// One row per app detail page. We use the latest pushedAt as lastModified so search engines
+// know when to come back; pages for unreachable repos are excluded so Google doesn't index
+// dead content.
+const getSitemapApps = cached('sitemap-apps', 1, () => prisma.application.findMany({
+  where: { hidden: false, repository: { unreachable: false } },
+  select: { slug: true, repository: { select: { pushedAt: true } } },
+}));
 
-  const appEntries: MetadataRoute.Sitemap = apps
-    .filter((a) => !a.repository?.unreachable)
-    .map((a) => ({
+export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
+  const apps = await getSitemapApps();
+
+  const appEntries: MetadataRoute.Sitemap = apps.map((a) => ({
       url: `${SITE_URL}/apps/${a.slug}`,
-      lastModified: a.repository?.pushedAt ?? a.updatedAt,
+      lastModified: a.repository.pushedAt,
       changeFrequency: 'weekly',
       priority: 0.8,
     }));

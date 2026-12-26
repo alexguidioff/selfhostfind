@@ -1,6 +1,7 @@
 import { getCatalogPage } from '@/lib/catalog';
 import { Pagination } from '@/components/Pagination';
-import type { AppWithRepo } from '@/lib/types';
+import { CARD_SELECT, reviveCard, type CardApp } from '@/lib/types';
+import { cached } from '@/lib/cached';
 import { prisma } from '@/lib/db';
 import { buildApplicationWhere, hasActiveFilters, type SearchParams } from '@/lib/query';
 import { AppCard } from '@/components/AppCard';
@@ -10,7 +11,45 @@ import { Hero } from '@/components/Hero';
 import { WebsiteStructuredData } from '@/components/StructuredData';
 import { SuggestAppLink } from '@/components/ReportLinks';
 
-export const revalidate = 300; // catalog data changes at most daily; 5 min cache is plenty
+const getHomeSections = cached('home-sections', 1, async () => {
+  // Built from buildApplicationWhere so every section shares the same base exclusions
+  // (hidden, non-self-hosted, and repos the reconcile job found deleted/unreachable) — these
+  // sections used to build their own inline `where` objects, which meant a filter added to
+  // buildApplicationWhere silently didn't apply here. Not anymore.
+  const baseWhere = buildApplicationWhere({});
+
+  // Trending is a 30-day ranking (per the growth-score contract in scoring.ts), not a
+  // weekly one — the old label was misleading. New applications without a 30-day
+  // snapshot history are filtered out instead of being promoted with growthScore=0.
+  const trendingWhere = { ...baseWhere, NOT: { growthScoreSource: 'insufficient-history' } };
+
+  return Promise.all([
+    prisma.application.findMany({
+      where: trendingWhere,
+      orderBy: [{ growthScore: 'desc' }, { healthScore: 'desc' }],
+      select: CARD_SELECT,
+      take: 8,
+    }),
+    prisma.application.findMany({
+      where: baseWhere,
+      orderBy: { createdAt: 'desc' },
+      select: CARD_SELECT,
+      take: 8,
+    }),
+    prisma.application.findMany({
+      where: { ...baseWhere, repository: { ...(baseWhere.repository as object), stars: { lt: 500 } } },
+      orderBy: { healthScore: 'desc' },
+      select: CARD_SELECT,
+      take: 8,
+    }),
+    prisma.application.findMany({
+      where: baseWhere,
+      orderBy: { repository: { pushedAt: 'desc' } },
+      select: CARD_SELECT,
+      take: 8,
+    }),
+  ]);
+});
 
 export default async function HomePage({ searchParams }: { searchParams: Promise<SearchParams> }) {
   const params = await searchParams;
@@ -31,43 +70,7 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
     );
   }
 
-  // Built from buildApplicationWhere so every section shares the same base exclusions
-  // (hidden, non-self-hosted, and repos the reconcile job found deleted/unreachable) — these
-  // sections used to build their own inline `where` objects, which meant a filter added to
-  // buildApplicationWhere silently didn't apply here. Not anymore.
-  const baseWhere = buildApplicationWhere({});
-
-  // Trending is a 30-day ranking (per the growth-score contract in scoring.ts), not a
-  // weekly one — the old label was misleading. New applications without a 30-day
-  // snapshot history are filtered out instead of being promoted with growthScore=0.
-  const trendingWhere = { ...baseWhere, NOT: { growthScoreSource: 'insufficient-history' } };
-
-  const [trending, newest, promising, updated] = await Promise.all([
-    prisma.application.findMany({
-      where: trendingWhere,
-      orderBy: [{ growthScore: 'desc' }, { healthScore: 'desc' }],
-      include: { repository: { omit: { readmeExcerpt: true } } },
-      take: 8,
-    }),
-    prisma.application.findMany({
-      where: baseWhere,
-      orderBy: { createdAt: 'desc' },
-      include: { repository: { omit: { readmeExcerpt: true } } },
-      take: 8,
-    }),
-    prisma.application.findMany({
-      where: { ...baseWhere, repository: { ...(baseWhere.repository as object), stars: { lt: 500 } } },
-      orderBy: { healthScore: 'desc' },
-      include: { repository: { omit: { readmeExcerpt: true } } },
-      take: 8,
-    }),
-    prisma.application.findMany({
-      where: baseWhere,
-      orderBy: { repository: { pushedAt: 'desc' } },
-      include: { repository: { omit: { readmeExcerpt: true } } },
-      take: 8,
-    }),
-  ]);
+  const [trending, newest, promising, updated] = (await getHomeSections()).map((apps) => apps.map(reviveCard));
 
   return (
     <div>
@@ -83,7 +86,7 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
   );
 }
 
-function Section({ title, apps }: { title: string; apps: AppWithRepo[] }) {
+function Section({ title, apps }: { title: string; apps: CardApp[] }) {
   if (apps.length === 0) return null;
   return (
     <section className="mb-8">
@@ -93,7 +96,7 @@ function Section({ title, apps }: { title: string; apps: AppWithRepo[] }) {
   );
 }
 
-function Grid({ apps }: { apps: AppWithRepo[] }) {
+function Grid({ apps }: { apps: CardApp[] }) {
   if (apps.length === 0) {
     return (
       <div className="rounded-lg border border-dashed border-slate-300 dark:border-slate-700 p-6 text-center">

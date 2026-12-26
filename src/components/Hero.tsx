@@ -1,16 +1,16 @@
 import { buildApplicationWhere } from '@/lib/query';
 import Link from 'next/link';
 import { prisma } from '@/lib/db';
+import { cached } from '@/lib/cached';
 
-// Live counters in the hero. We count once at render time — no caching — so the numbers
-// are honest. With `revalidate = 300` on the homepage, the count can be up to 5 minutes stale.
-async function getCounters() {
+// Catalog-wide counts change once a day, so they are cached like the listings.
+const getCounters = cached('hero-counters', 1, async () => {
   const [appCount, categoryCount, dockerCount, armCount, composeCount, nasCount, verifiedCount] = await Promise.all([
     prisma.application.count({ where: { ...buildApplicationWhere({}) } }),
-    prisma.application.findMany({
+    // groupBy, not findMany + distinct: Prisma applies the latter after fetching every row.
+    prisma.application.groupBy({
+      by: ['category'],
       where: { ...buildApplicationWhere({}), category: { not: null } },
-      select: { category: true },
-      distinct: ['category'],
     }).then((rows) => rows.length),
     prisma.application.count({
       where: { ...buildApplicationWhere({}), dockerSupported: true, composeSupported: false },
@@ -31,7 +31,7 @@ async function getCounters() {
     nasCount,
     verifiedCount,
   };
-}
+});
 
 export async function Hero() {
   const {

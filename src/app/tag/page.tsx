@@ -1,6 +1,7 @@
 import { buildApplicationWhere } from '@/lib/query';
 import Link from 'next/link';
 import { prisma } from '@/lib/db';
+import { cached } from '@/lib/cached';
 
 // Query the deployed database at request time, not while building the image.
 export const dynamic = 'force-dynamic';
@@ -19,8 +20,8 @@ const TAGS: { slug: string; label: string; description: string; where: Record<st
   { slug: 'nas-friendly', label: 'NAS-friendly', description: 'NAS-related mentions; check hardware requirements.', where: { isNasFriendly: true } },
 ];
 
-export default async function TagIndex() {
-  const counts = await Promise.all(
+const getCounts = cached('tag-counts', 1, async () => {
+  return Promise.all(
     TAGS.map(async (t) => ({
       ...t,
       count: await prisma.application.count({
@@ -28,6 +29,10 @@ export default async function TagIndex() {
       }),
     })),
   );
+});
+
+export default async function TagIndex() {
+  const counts = await getCounts();
   const visible = counts.filter((c) => c.count > 0);
 
   return (

@@ -1,10 +1,13 @@
 name: Migrate database
 
-# Migrations are applied automatically inside the daily-discovery workflow before discover
-# runs, so this workflow no longer needs to fire on every push. Keep it available as a
-# manual trigger for when you want to apply a new migration without waiting for the daily
-# run (e.g. right after merging a schema change on a branch that didn't go through CI).
+# Applies new migrations as soon as they reach main; daily-discovery re-applies them as a
+# safety net. The Vercel build deliberately does not: it would fail every deploy whenever the
+# database is unreachable, and preview builds would migrate production. A deploy can go live
+# moments before its migration, so keep migrations backward compatible.
 on:
+  push:
+    branches: [main]
+    paths: ["prisma/migrations/**"]
   workflow_dispatch: {}
 
 concurrency:

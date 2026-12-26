@@ -76,13 +76,14 @@ export async function processCandidate(candidate: Candidate): Promise<'ok' | 'er
 
   const scan = await prisma.scan.create({
     data: { githubFullName: fullName, status: 'RUNNING', stage: 'prefilter' },
+    select: { id: true },
   });
 
   try {
-    const existing = await prisma.repository.findUnique({ where: { githubId: BigInt(item.id) } });
+    const existing = await prisma.repository.findUnique({ where: { githubId: BigInt(item.id) }, select: { id: true, githubId: true, fullName: true } });
     if (existing) {
       const outcome = await refreshOne(existing);
-      await prisma.scan.update({ where: { id: scan.id }, data: {
+      await prisma.scan.update({ select: { id: true }, where: { id: scan.id }, data: {
         repositoryId: existing.id, status: outcome.status === 'error' ? 'FAILED' : 'SUCCEEDED', completedAt: new Date(), reason: outcome.reason,
       } });
       return outcome.status === 'error' ? 'error' : 'ok';
@@ -90,17 +91,18 @@ export async function processCandidate(candidate: Candidate): Promise<'ok' | 'er
     const pre = prefilterRepository(item);
     if (!pre.passed) {
       await prisma.scan.update({
+        select: { id: true },
         where: { id: scan.id },
         data: { status: 'SUCCEEDED', completedAt: new Date(), included: false, reason: pre.reason },
       });
       return 'ok';
     }
 
-    await prisma.scan.update({ where: { id: scan.id }, data: { stage: 'analyze' } });
+    await prisma.scan.update({ select: { id: true }, where: { id: scan.id }, data: { stage: 'analyze' } });
     const analysis = await analyzeRepository(item.owner.login, item.name, item.default_branch);
 
     assertCompleteAnalysis(analysis);
-    await prisma.scan.update({ where: { id: scan.id }, data: { stage: 'classify' } });
+    await prisma.scan.update({ select: { id: true }, where: { id: scan.id }, data: { stage: 'classify' } });
     const classification = classify({
       name: item.name,
       description: item.description ?? '',
@@ -110,6 +112,7 @@ export async function processCandidate(candidate: Candidate): Promise<'ok' | 'er
 
     if (!classification.isSelfHostedApp) {
       await prisma.scan.update({
+        select: { id: true },
         where: { id: scan.id },
         data: {
           status: 'SUCCEEDED',
@@ -122,7 +125,7 @@ export async function processCandidate(candidate: Candidate): Promise<'ok' | 'er
       return 'ok';
     }
 
-    await prisma.scan.update({ where: { id: scan.id }, data: { stage: 'score' } });
+    await prisma.scan.update({ select: { id: true }, where: { id: scan.id }, data: { stage: 'score' } });
     // Known repositories use refreshOne above, including their snapshot history.
     const repo = repoItemFromSearch(item, '');
     const scores = buildScores({ repo, analysis, classification, starsGained30d: null });
@@ -166,6 +169,7 @@ export async function processCandidate(candidate: Candidate): Promise<'ok' | 'er
     } as Prisma.ApplicationUncheckedCreateInput });
 
     await tx.scan.update({
+      select: { id: true },
       where: { id: scan.id },
       data: {
         status: 'SUCCEEDED',
@@ -182,6 +186,7 @@ export async function processCandidate(candidate: Candidate): Promise<'ok' | 'er
     return 'ok';
   } catch (err) {
     await prisma.scan.update({
+      select: { id: true },
       where: { id: scan.id },
       data: { status: 'FAILED', completedAt: new Date(), error: String(err) },
     });

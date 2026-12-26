@@ -1,8 +1,24 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from './db';
+import { cached } from './cached';
+import { CARD_SELECT, reviveCard } from './types';
 import { buildApplicationWhere, buildOrderBy, normalizeSearch, pageNumber, PAGE_SIZE, str, trendingFilter, type SearchParams } from './query';
 
+// Only parameters that affect the result may reach the cache key: anything else a crawler
+// appends (utm_source, ...) would otherwise cost one database read per variant.
+const CATALOG_PARAMS = ['q', 'sort', 'page', 'category', 'docker', 'compose', 'arm64', 'nas', 'verified', 'database', 'minStars', 'updated'];
+
 export async function getCatalogPage(params: SearchParams, scope: Prisma.ApplicationWhereInput = {}) {
+  const relevant: SearchParams = {};
+  for (const key of CATALOG_PARAMS) {
+    const value = str(params, key);
+    if (value) relevant[key] = value;
+  }
+  const result = await queryCatalogPage(relevant, scope);
+  return { ...result, apps: result.apps.map(reviveCard) };
+}
+
+const queryCatalogPage = cached('catalog-page', 1, async (params: SearchParams, scope: Prisma.ApplicationWhereInput) => {
   const q = normalizeSearch(str(params, 'q') ?? '');
   // Scalar-list filters have no insensitive mode. Bind the phrase as a SQL parameter.
   const alternatives = q ? await prisma.$queryRaw<{ id: string }[]>`
@@ -27,18 +43,18 @@ export async function getCatalogPage(params: SearchParams, scope: Prisma.Applica
     const page = Math.min(pageNumber(params), pages);
     const skip = (page - 1) * PAGE_SIZE;
     if (!prioritizeExact) {
-      const apps = await tx.application.findMany({ where, orderBy, include: { repository: { omit: { readmeExcerpt: true } } }, skip, take: PAGE_SIZE });
+      const apps = await tx.application.findMany({ where, orderBy, select: CARD_SELECT, skip, take: PAGE_SIZE });
       return { apps, total, page, pages };
     }
     const exactWhere = { AND: [where, exact] };
     const exactCount = await tx.application.count({ where: exactWhere });
     const first = skip < exactCount ? await tx.application.findMany({
-      where: exactWhere, orderBy, include: { repository: { omit: { readmeExcerpt: true } } }, skip, take: PAGE_SIZE,
+      where: exactWhere, orderBy, select: CARD_SELECT, skip, take: PAGE_SIZE,
     }) : [];
     const rest = first.length < PAGE_SIZE ? await tx.application.findMany({
-      where: { AND: [where, { NOT: exact }] }, orderBy, include: { repository: { omit: { readmeExcerpt: true } } },
+      where: { AND: [where, { NOT: exact }] }, orderBy, select: CARD_SELECT,
       skip: Math.max(0, skip - exactCount), take: PAGE_SIZE - first.length,
     }) : [];
     return { apps: [...first, ...rest], total, page, pages };
   }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
-}
+});

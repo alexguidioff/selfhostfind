@@ -1,5 +1,6 @@
 import { buildApplicationWhere } from '@/lib/query';
 import { prisma } from '@/lib/db';
+import { cached } from '@/lib/cached';
 
 // Machine-readable dump of every cataloged app, in Markdown. Designed to be fetched by LLM
 // crawlers (GPTBot, ClaudeBot, PerplexityBot, etc.) when answering questions about
@@ -11,27 +12,37 @@ import { prisma } from '@/lib/db';
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
-export async function GET() {
-  const apps = await prisma.application.findMany({
-    where: { ...buildApplicationWhere({}) },
-    include: { repository: true },
-    orderBy: [{ healthScore: 'desc' }, { name: 'asc' }],
-  });
+// Cache entries are capped at 2 MB, so the dump is cached in chunks of finished Markdown.
+const CHUNK = 500;
+const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://selfhostfind.vercel.app';
 
-  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://selfhostfind.vercel.app';
-  const generatedAt = new Date().toISOString();
+const getCount = cached('llms-count', 7, () => prisma.application.count({ where: buildApplicationWhere({}) }));
+
+const getChunk = cached('llms-chunk', 7, async (index: number) => {
+  const apps = await prisma.application.findMany({
+    where: buildApplicationWhere({}),
+    select: {
+      repositoryId: true, slug: true, name: true, shortDescription: true, category: true, subcategory: true,
+      healthScore: true, verificationStatus: true, dockerSupported: true, composeSupported: true,
+      amd64Supported: true, arm64Supported: true, alternativesTo: true, isNasFriendly: true,
+      databases: true, ports: true, documentationUrl: true, demoUrl: true,
+      repository: { select: {
+        license: true, primaryLanguage: true, lastScannedAt: true, stars: true, pushedAt: true,
+        latestReleaseTag: true, archived: true, repositoryUrl: true,
+      } },
+    },
+    orderBy: [{ healthScore: 'desc' }, { name: 'asc' }, { id: 'asc' }],
+    skip: index * CHUNK,
+    take: CHUNK,
+  });
+  // Only the start of each 4 KB excerpt is printed, so only that leaves the database.
+  const rows = await prisma.$queryRaw<{ id: string; excerpt: string | null }[]>`
+    SELECT id, left("readmeExcerpt", 800) AS excerpt FROM "Repository"
+    WHERE id = ANY(${apps.map((app) => app.repositoryId)})`;
+  const excerpts = new Map(rows.map((row) => [row.id, row.excerpt]));
 
   const lines: string[] = [];
-  lines.push('# SelfHostFind — Full Catalog');
-  lines.push('');
-  lines.push(`> Generated ${generatedAt}. ${apps.length} apps. Source: ${siteUrl}/llms.txt`);
-  lines.push('');
-  lines.push('---');
-  lines.push('');
-
   for (const app of apps) {
-    if (app.repository.unreachable) continue; // skip dead repos
-
     lines.push(`## ${app.name}`);
     lines.push('');
     if (app.shortDescription) {
@@ -66,8 +77,8 @@ export async function GET() {
     lines.push(`- **Repository**: ${app.repository.repositoryUrl}`);
     if (app.documentationUrl) lines.push(`- **Documentation**: ${app.documentationUrl}`);
     if (app.demoUrl) lines.push(`- **Live demo**: ${app.demoUrl}`);
-    if (app.repository.readmeExcerpt) {
-      const excerpt = app.repository.readmeExcerpt
+    if (excerpts.get(app.repositoryId)) {
+      const excerpt = excerpts.get(app.repositoryId)!
         .replace(/\s+/g, ' ')
         .slice(0, 400)
         .trim();
@@ -78,15 +89,27 @@ export async function GET() {
     lines.push('---');
     lines.push('');
   }
+  return lines.join('\n');
+});
 
-  // `max-age` alone only caches in the client, so every crawler hit still rebuilt this dump
-  // — one full-catalog read each, README excerpts included. `s-maxage` is what makes the CDN
-  // hold it, turning any amount of crawler traffic into one database read per hour. The
-  // route stays force-dynamic so the Docker image can still be built without a database.
-  return new Response(lines.join('\n'), {
+export async function GET() {
+  const total = await getCount();
+  const chunks = await Promise.all(Array.from({ length: Math.ceil(total / CHUNK) }, (_, index) => getChunk(index)));
+
+  const lines: string[] = [];
+  lines.push('# SelfHostFind — Full Catalog');
+  lines.push('');
+  lines.push(`> ${total} apps, refreshed weekly. Source: ${siteUrl}/llms.txt`);
+  lines.push('');
+  lines.push('---');
+  lines.push('');
+
+  // s-maxage lets the CDN answer crawlers without running this function at all. The route
+  // stays force-dynamic so the Docker image can still be built without a database.
+  return new Response([lines.join('\n'), ...chunks].join('\n'), {
     headers: {
       'Content-Type': 'text/plain; charset=utf-8',
-      'Cache-Control': 'public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400',
+      'Cache-Control': 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=86400',
     },
   });
 }

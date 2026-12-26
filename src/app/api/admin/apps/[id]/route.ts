@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
+import { revalidatePath, revalidateTag } from 'next/cache';
 import { prisma } from '@/lib/db';
+import { CATALOG_TAG } from '@/lib/cached';
 import { isAdminAuthenticated } from '@/lib/auth';
 
 // Tell Next.js to never try to pre-render this at build time. The route is fully
@@ -47,5 +49,8 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   update.manualOverrides = overrides;
 
   const updated = await prisma.application.update({ where: { id }, data: update as any });
+  // Public pages are cached for days; a correction or a takedown must show immediately.
+  revalidateTag(CATALOG_TAG);
+  revalidatePath(`/apps/${updated.slug}`);
   return NextResponse.json({ ok: true, app: updated });
 }
